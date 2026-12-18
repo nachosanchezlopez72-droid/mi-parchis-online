@@ -1,5 +1,557 @@
-🎲 Juegos de mesa online
-Tu nombre Jugador
-Crear sala privada
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mis Juegos de Mesa Online</title>
 
-Entrar en sala
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: linear-gradient(135deg, #10172a, #263b68);
+  color: white;
+  min-height: 100vh;
+}
+
+header {
+  background: #101827;
+  padding: 25px;
+  text-align: center;
+}
+
+h1 { margin: 0 0 10px; }
+
+main {
+  max-width: 900px;
+  margin: auto;
+  padding: 20px;
+}
+
+.panel {
+  background: #ffffff12;
+  border: 1px solid #ffffff35;
+  border-radius: 18px;
+  padding: 20px;
+  margin-bottom: 20px;
+}
+
+button, input, select {
+  padding: 12px;
+  border-radius: 9px;
+  border: none;
+  font-size: 15px;
+}
+
+button {
+  background: #facc15;
+  color: #172033;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+input, select {
+  max-width: 100%;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 15px 0;
+  align-items: center;
+}
+
+.games {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 12px;
+}
+
+.game {
+  background: #ffffff15;
+  padding: 20px;
+  border-radius: 14px;
+  text-align: center;
+  border: 2px solid transparent;
+}
+
+.game.active {
+  border-color: #facc15;
+}
+
+.game span {
+  display: block;
+  font-size: 36px;
+  margin-bottom: 10px;
+}
+
+#board {
+  display: grid;
+  gap: 3px;
+  max-width: 550px;
+  margin: 20px auto;
+}
+
+.cell {
+  aspect-ratio: 1;
+  min-width: 0;
+  padding: 2px;
+  background: #e2e8f0;
+  color: #172033;
+  border: 1px solid #94a3b8;
+  border-radius: 4px;
+  font-size: clamp(12px, 3vw, 24px);
+}
+
+.red { background: #ef4444; }
+.green { background: #22c55e; }
+.yellow { background: #facc15; }
+.blue { background: #3b82f6; }
+
+#message {
+  background: #ffffff20;
+  padding: 15px;
+  border-radius: 10px;
+}
+
+[hidden] {
+  display: none !important;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+  <h1>🎲 MIS JUEGOS DE MESA</h1>
+  <p>¡Juega online con tus amigos!</p>
+</header>
+
+<main>
+
+<section class="panel" id="lobby">
+  <h2>👤 Tu perfil</h2>
+
+  <div class="row">
+    <input id="name" placeholder="Escribe tu nombre"
+           maxlength="24" value="Jugador">
+  </div>
+
+  <h2>🔒 Salas privadas</h2>
+
+  <div class="row">
+    <button id="create">Crear sala privada</button>
+  </div>
+
+  <div class="row">
+    <input id="code" placeholder="Código de sala"
+           maxlength="6">
+    <button id="join">Entrar en sala</button>
+  </div>
+</section>
+
+<section class="panel" id="game" hidden>
+
+  <h2 id="room"></h2>
+  <p id="players"></p>
+
+  <h2>🎮 Elige un juego</h2>
+
+  <div class="row">
+    <select id="gameSelect"></select>
+    <button id="start">Empezar partida</button>
+  </div>
+
+  <div class="games" id="catalog"></div>
+
+  <h2>🎯 Tablero</h2>
+
+  <div id="board"></div>
+
+  <div class="row">
+    <button id="roll">🎲 Tirar dado</button>
+    <strong id="dice"></strong>
+    <button id="advance" hidden>Avanzar</button>
+    <button id="pass">Pasar turno</button>
+  </div>
+
+  <p id="message" aria-live="polite"></p>
+</section>
+
+</main>
+
+<script src="/socket.io/socket.io.js"></script>
+
+<script>
+const socket = io();
+
+const $ = id => document.getElementById(id);
+
+const games = [
+  ["parchis", "🎲", "Parchís"],
+  ["property", "🏠", "Ciudad de propiedades"],
+  ["chess", "♟️", "Ajedrez"],
+  ["checkers", "🔴", "Damas"],
+  ["reversi", "⚫", "Reversi"],
+  ["battleship", "🚢", "Hundir la flota"],
+  ["goose", "🪿", "Juego de la oca"],
+  ["connect4", "🔴", "Cuatro en raya"],
+  ["tictactoe", "❌", "Tres en raya"],
+  ["race", "🏎️", "Carrera de dados"],
+  ["memory", "🃏", "Memoria"],
+  ["nim", "🪵", "Palillos"]
+];
+
+let state = null;
+let myColor = null;
+let selected = null;
+
+const colors = ["red", "green", "yellow", "blue"];
+
+games.forEach(([id, icon, title]) => {
+  const option = document.createElement("option");
+  option.value = id;
+  option.textContent = icon + " " + title;
+  $("gameSelect").appendChild(option);
+
+  const card = document.createElement("div");
+  card.className = "game";
+  card.id = "card-" + id;
+  card.innerHTML =
+    "<span>" + icon + "</span>" + title;
+  $("catalog").appendChild(card);
+});
+
+$("create").onclick = () => {
+  socket.emit("create", {
+    name: $("name").value
+  }, response => {
+    if (response.ok) {
+      myColor = response.color;
+      $("code").value = response.code;
+    } else {
+      alert(response.error);
+    }
+  });
+};
+
+$("join").onclick = () => {
+  socket.emit("join", {
+    name: $("name").value,
+    code: $("code").value.trim().toUpperCase()
+  }, response => {
+    if (response.ok) {
+      myColor = response.color;
+    } else {
+      alert(response.error);
+    }
+  });
+};
+
+$("gameSelect").onchange = () => {
+  socket.emit("choose", $("gameSelect").value);
+};
+
+$("start").onclick = () => socket.emit("start");
+$("roll").onclick = () => socket.emit("roll");
+$("pass").onclick = () => socket.emit("pass");
+
+$("advance").onclick = () => {
+  socket.emit("action", {index: 0});
+};
+
+socket.on("state", data => {
+  state = data;
+  render();
+});
+
+function action(index, from) {
+  socket.emit("action", {index, from});
+}
+
+function render() {
+  if (!state) return;
+
+  $("lobby").hidden = true;
+  $("game").hidden = false;
+
+  $("room").textContent =
+    "🔒 Sala: " + state.code;
+
+  $("players").textContent =
+    state.players.map(p =>
+      p.name + (p.connected ? " 🟢" : " 🔴")
+    ).join(" | ");
+
+  const host = state.players[0]?.color === myColor;
+  const myTurn =
+    state.started &&
+    !state.winner &&
+    state.players[state.turn]?.color === myColor;
+
+  $("gameSelect").value = state.game;
+  $("gameSelect").disabled = state.started || !host;
+
+  $("start").hidden = state.started || !host;
+  $("start").disabled = state.players.length < 2;
+
+  document.querySelectorAll(".game").forEach(card => {
+    card.classList.toggle(
+      "active",
+      card.id === "card-" + state.game
+    );
+  });
+
+  $("message").textContent =
+    state.message +
+    (state.winner ? "" :
+      state.started ?
+      " | Turno: " + state.players[state.turn]?.name :
+      " | Esperando jugadores");
+
+  $("dice").textContent =
+    state.dice === null ? "" : "🎲 " + state.dice;
+
+  $("roll").disabled =
+    !myTurn ||
+    !["parchis", "goose", "race", "property"]
+      .includes(state.game) ||
+    state.dice !== null ||
+    !!state.extra?.waiting;
+
+  $("pass").disabled =
+    !myTurn || state.game !== "parchis" ||
+    state.dice === null;
+
+  $("advance").hidden =
+    !myTurn || !state.extra?.waiting;
+
+  renderBoard(myTurn);
+}
+
+function renderBoard(myTurn) {
+  const board = $("board");
+  board.replaceChildren();
+
+  if (!state.started) return;
+
+  const game = state.game;
+  const data = state.board || [];
+  const extra = state.extra || {};
+
+  function grid(columns, items, callback) {
+    board.style.gridTemplateColumns =
+      "repeat(" + columns + ", minmax(0,1fr))";
+
+    items.forEach((item, index) => {
+      const button = document.createElement("button");
+      button.className = "cell";
+      button.textContent = item;
+      button.disabled = !myTurn;
+      button.onclick = () => callback(index);
+      board.appendChild(button);
+    });
+  }
+
+  if (game === "tictactoe") {
+    grid(3, data.map(v =>
+      v === null ? "" : v === 0 ? "❌" : "⭕"
+    ), index => action(index));
+  }
+
+  else if (game === "connect4") {
+    grid(7, data.map(v =>
+      v === null ? "·" : v === 0 ? "🔴" : "🟡"
+    ), index => action(index % 7));
+  }
+
+  else if (game === "nim") {
+    board.style.gridTemplateColumns = "repeat(3,1fr)";
+
+    const info = document.createElement("p");
+    info.textContent =
+      "Palillos restantes: " + extra.remaining;
+    board.appendChild(info);
+
+    [1,2,3].forEach(n => {
+      const button = document.createElement("button");
+      button.textContent = "Retirar " + n;
+      button.disabled =
+        !myTurn || n > extra.remaining;
+      button.onclick = () => action(n);
+      board.appendChild(button);
+    });
+  }
+
+  else if (game === "memory") {
+    grid(4, extra.cards.map((v, i) =>
+      extra.found.includes(i) ? "✅" :
+      extra.flipped.includes(i) ? String(v + 1) :
+      "❔"
+    ), index => action(index));
+  }
+
+  else if (game === "battleship") {
+    const opponent = 1 - state.turn;
+    grid(6, Array.from({length:36}, (_, i) =>
+      extra.shots[state.turn]?.includes(i) ?
+        (extra.fleets[opponent]?.includes(i) ?
+          "💥" : "🌊") : "🌫️"
+    ), index => action(index));
+  }
+
+  else if (["race","goose","property"].includes(game)) {
+    const positions = extra.positions || [];
+    const size =
+      game === "property" ? 24 :
+      game === "goose" ? 64 : 41;
+
+    grid(8, Array.from({length:size}, (_, i) =>
+      String(i) +
+      (positions.includes(i) ? " 🎯" : "")
+    ), () => {});
+
+    const info = document.createElement("p");
+    info.textContent = state.players.map((p,i) =>
+      p.name + ": casilla " + positions[i] +
+      (game === "property" ?
+        ", " + extra.money[i] + " monedas" : "")
+    ).join(" | ");
+    board.appendChild(info);
+  }
+
+  else if (["checkers","chess","reversi"].includes(game)) {
+    const symbols = {
+      wK:"♔",wQ:"♕",wR:"♖",wB:"♗",
+      wN:"♘",wP:"♙",
+      bK:"♚",bQ:"♛",bR:"♜",bB:"♝",
+      bN:"♞",bP:"♟"
+    };
+
+    grid(8, data.map(v =>
+      v === null ? "" :
+      game === "chess" ? symbols[v] :
+      v === 0 ? "⚪" : "⚫"
+    ), index => {
+      if (game === "reversi") {
+        action(index);
+      } else if (selected === null) {
+        selected = index;
+      } else {
+        action(index, selected);
+        selected = null;
+      }
+    });
+  }
+
+  else if (game === "parchis") {
+    renderParchis(board, myTurn);
+  }
+}
+
+function renderParchis(board, myTurn) {
+  board.style.gridTemplateColumns = "repeat(15,1fr)";
+
+  const starts = [34,17,0,51];
+  const path = [];
+
+  for(let c=6;c<=8;c++) path.push([0,c]);
+  for(let r=1;r<5;r++) path.push([r,8]);
+  for(let c=9;c<14;c++) path.push([6,c]);
+  path.push([7,14]);
+  for(let c=13;c>=9;c--) path.push([8,c]);
+  for(let r=9;r<14;r++) path.push([r,8]);
+  for(let c=7;c>=6;c--) path.push([14,c]);
+  for(let r=13;r>=9;r--) path.push([r,6]);
+  for(let c=5;c>=1;c--) path.push([8,c]);
+  path.push([7,0]);
+  for(let c=1;c<=5;c++) path.push([6,c]);
+  for(let r=5;r>=1;r--) path.push([r,6]);
+
+  const lanes = [
+    Array.from({length:6},(_,i)=>[7,1+i]),
+    Array.from({length:6},(_,i)=>[1+i,7]),
+    Array.from({length:6},(_,i)=>[7,13-i]),
+    Array.from({length:6},(_,i)=>[13-i,7])
+  ];
+
+  const pieces = state.pieces || [];
+
+  function location(p) {
+    if(p.pos === -1) {
+      const spots = [[1,1],[1,4],[4,1],[4,4]];
+      const a = spots[p.id];
+      return [
+        a[0] + (p.color > 1 ? 9 : 0),
+        a[1] + ([1,2].includes(p.color) ? 9 : 0)
+      ];
+    }
+    if(p.pos === 57) return [7,7];
+    if(p.pos >= 51) return lanes[p.color][p.pos-51];
+    return path[(starts[p.color]+p.pos)%68];
+  }
+
+  function canMove(p) {
+    return myTurn &&
+      p.color === myColor &&
+      state.dice !== null &&
+      p.pos !== 57 &&
+      (p.pos === -1 ?
+        state.dice === 5 :
+        p.pos + state.dice <= 57);
+  }
+
+  for(let r=0;r<15;r++) {
+    for(let c=0;c<15;c++) {
+      const cell = document.createElement("div");
+      cell.className = "cell";
+
+      let home = -1;
+      if(r<6 && c<6) home=0;
+      if(r<6 && c>8) home=1;
+      if(r>8 && c>8) home=2;
+      if(r>8 && c<6) home=3;
+
+      if(home>=0) cell.classList.add(colors[home]);
+
+      const lane = lanes.findIndex(l =>
+        l.some(v=>v[0]===r && v[1]===c)
+      );
+
+      if(lane>=0) cell.classList.add(colors[lane]);
+
+      if(r===7 && c===7) cell.textContent="🏆";
+
+      pieces.forEach(p => {
+        const loc = location(p);
+        if(loc[0]!==r || loc[1]!==c) return;
+
+        const button = document.createElement("button");
+        button.className = "cell " + colors[p.color];
+        button.style.borderRadius = "50%";
+        button.style.width = "65%";
+        button.style.aspectRatio = "1";
+        button.disabled = !canMove(p);
+        button.title = "Ficha " + (p.id+1);
+        button.onclick = () =>
+          socket.emit("move",{id:p.id});
+
+        cell.appendChild(button);
+      });
+
+      board.appendChild(cell);
+    }
+  }
+}
+</script>
+
+</body>
+</html>
